@@ -40,7 +40,7 @@ else
         (
             cd "$ROOT_DIR"
             repo init -u https://github.com/mizdrake7/local_manifest -b kernel_airstorm </dev/null
-            repo sync -c --force-sync --no-clone-bundle --no-tags -j4 </dev/null
+            repo sync --force-sync --current-branch --no-tags --no-clone-bundle --optimized-fetch --prune -j$(nproc --all) </dev/null
         )
     fi
 fi
