@@ -6210,7 +6210,7 @@ Lcm_thermistor1: thermal-ntc7 {
 				#phy-cells = <1>;
 				usb2jtag = <&vlpcfg_bus 2>;
 				mediatek,eye-vrt = <6>;
-				mediatek,eye-term = <6>;
+				mediatek,eye-term = <5>;
 				mediatek,rev6 = <3>;
 				mediatek,eye-vrt-no-panel = <6>;
 				mediatek,eye-term-no-panel = <5>;

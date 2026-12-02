@@ -15,7 +15,7 @@
 		rt-tcpc,role_def = <5>; /* 0: Unknown, 1: SNK, 2: SRC */
 					/* 3: DRP, 4: Try.SRC, 5: Try.SNK */
 		rt-tcpc,rp_level = <0>; /* 0: Default, 1: 1.5, 2: 3.0 */
-		rt-tcpc,vconn_supply = <1>;  /* 0: Never, 1: Always, */
+		rt-tcpc,vconn_supply = <0>;  /* 0: Never, 1: Always, */
 					     /* 2: EMarkOnly, 3: StartOnly */
 		rt1711pd,intr_gpio = <&pio 7 0x0>;
 		rt1711pd,intr_gpio_num = <7>;
@@ -28,7 +28,7 @@
 						      0x00 0x00 0x00 0x00
 						      0x00 0x00 0x00 0x00
 						      0x00 0x00 0x00 0x00
-						      0x00 0x00 0x01 0x02
+						      0x00 0x00 0x01 0x05
 						      0x00>;
 			pd,sink-cap-ext = /bits/ 8 <0xcf 0x29 0x11 0x17
 						    0x00 0x00 0x00 0x00
