@@ -244,8 +244,9 @@ void susfs_add_sus_path(void __user **user_info) {
 
 	info.err = kern_path(info.target_pathname, LOOKUP_FOLLOW, &path);
 	if (info.err) {
-		SUSFS_LOGE("failed opening file '%s'\n", info.target_pathname);
-		goto out_copy_to_user;
+		SUSFS_LOGE("failed opening '%s' in current ns, fallback to sus_path_loop\n", info.target_pathname);
+		susfs_add_sus_path_loop(user_info);
+		return;
 	}
 
 	inode = d_backing_inode(path.dentry);
