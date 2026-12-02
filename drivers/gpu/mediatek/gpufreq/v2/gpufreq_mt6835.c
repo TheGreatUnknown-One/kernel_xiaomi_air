@@ -1122,12 +1122,17 @@ void __gpufreq_set_mfgsys_config(enum gpufreq_config_target target, enum gpufreq
 void __gpufreq_update_temperature(unsigned int instant_dvfs)
 {
 #if GPUFREQ_TEMPER_COMP_ENABLE
-	struct thermal_zone_device *tzd;
-	int cur_temper = 0, ret = 0;
+	static struct thermal_zone_device *tzd;
+	int cur_temper = 30000, ret = 0;
 
 #if IS_ENABLED(CONFIG_THERMAL)
-	tzd = thermal_zone_get_zone_by_name("gpu2");
-	ret = thermal_zone_get_temp(tzd, &cur_temper);
+	if (IS_ERR_OR_NULL(tzd))
+		tzd = thermal_zone_get_zone_by_name("gpu2");
+	if (!IS_ERR_OR_NULL(tzd)) {
+		ret = thermal_zone_get_temp(tzd, &cur_temper);
+		if (ret)
+			cur_temper = 30000;
+	}
 	cur_temper /= 1000;
 #else
 	cur_temper = 30;

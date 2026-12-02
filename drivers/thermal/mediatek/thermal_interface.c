@@ -1516,7 +1516,7 @@ static int therm_intf_probe(struct platform_device *pdev)
 	if (!res) {
 		dev_info(&pdev->dev, "Failed to get apu_mbox resource\n");
 	} else {
-		addr = ioremap(res->start, res->end - res->start + 1);
+		addr = devm_ioremap(&pdev->dev, res->start, resource_size(res));
 		if (IS_ERR_OR_NULL(addr))
 			dev_info(&pdev->dev, "Failed to remap apu_mbox addr\n");
 		else
@@ -1534,10 +1534,12 @@ static int therm_intf_probe(struct platform_device *pdev)
 		ret = of_parse_phandle_with_args(cpu_np, "performance-domains",
 						 "#performance-domain-cells", 0,
 						 &args);
+		of_node_put(cpu_np);
 
 		if (ret < 0)
 			return ret;
 
+		of_node_put(args.np);
 		max_perf_domain = max(max_perf_domain, args.args[0]);
 	}
 
@@ -1568,6 +1570,7 @@ static int therm_intf_probe(struct platform_device *pdev)
 
 static int therm_intf_remove(struct platform_device *pdev)
 {
+	tm_data.sw_ready = 0;
 	therm_intf_debugfs_exit();
 	sysfs_remove_group(kernel_kobj, &thermal_attr_group);
 

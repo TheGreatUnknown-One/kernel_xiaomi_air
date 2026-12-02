@@ -98,14 +98,15 @@ static int cooling_state_to_charger_limit_v1(struct charger_cooling_device *chg)
 	int ret = -1;
 
 	if (chg->chg_psy == NULL || IS_ERR(chg->chg_psy)) {
-		pr_info("thermal Couldn't get chg_psy\n");
+		pr_debug("thermal Couldn't get chg_psy\n");
 		return ret;
 	}
-        pr_info("thermal get chg_psy\n");
+	pr_debug("thermal get chg_psy\n");
 	prop_bat_chr.intval = master_charger_state_to_current_limit[chg->target_state];
-        
-        pr_info("thermal POWER_SUPPLY_PROP_CURRENT_MAX:%d POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:%d\n",POWER_SUPPLY_PROP_CURRENT_MAX,POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT);
-  
+
+	pr_debug("thermal POWER_SUPPLY_PROP_CURRENT_MAX:%d POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:%d\n",
+		 POWER_SUPPLY_PROP_CURRENT_MAX, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT);
+
 	ret = power_supply_set_property(chg->chg_psy,
 		POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 		&prop_bat_chr);
@@ -113,7 +114,7 @@ static int cooling_state_to_charger_limit_v1(struct charger_cooling_device *chg)
 		pr_notice("thermal set bat curr fail ret:%d prop_bat_chr.intval:%d\n",ret,prop_bat_chr.intval);
 		return ret;
 	}
-        pr_notice("thermal set bat curr successret:%d prop_bat_chr.intval:%d\n",ret,prop_bat_chr.intval);
+	pr_debug("thermal set bat curr success ret:%d prop_bat_chr.intval:%d\n", ret, prop_bat_chr.intval);
 	if (prop_bat_chr.intval == 0)
 		prop_input.intval = 0;
 	else
@@ -124,7 +125,7 @@ static int cooling_state_to_charger_limit_v1(struct charger_cooling_device *chg)
 		pr_notice("thermal set input curr fail\n");
 		return ret;
 	}
-        pr_notice("thermal set input curr success\n");
+	pr_debug("thermal set input curr success\n");
 	/* High Voltage (Vbus) control*/
 	/*Only master charger need to control Vbus*/
 	/*prop.intval = 0, vbus 5V*/
@@ -140,18 +141,18 @@ static int cooling_state_to_charger_limit_v1(struct charger_cooling_device *chg)
 		pr_notice("thermal set vbus fail\n");
 		return ret;
 	}
-     
-	pr_notice("thermal chr limit state %lu, chr %d, input %d, vbus %d\n",
-		chg->target_state, prop_bat_chr.intval, prop_input.intval, prop_vbus.intval);
+
+	pr_debug("thermal chr limit state %lu, chr %d, input %d, vbus %d\n",
+		 chg->target_state, prop_bat_chr.intval, prop_input.intval, prop_vbus.intval);
 
 	power_supply_changed(chg->chg_psy);
 
 	if (chg->type == DUAL_CHARGER) {
 		if (chg->s_chg_psy == NULL || IS_ERR(chg->s_chg_psy)) {
-			pr_info("thermal Couldn't get s_chg_psy\n");
+			pr_debug("thermal Couldn't get s_chg_psy\n");
 			return ret;
 		}
-                pr_info("thermal 11 get s_chg_psy\n");
+		pr_debug("thermal 11 get s_chg_psy\n");
 		prop_s_bat_chr.intval = slave_charger_state_to_current_limit[chg->target_state];
 
 		ret = power_supply_set_property(chg->s_chg_psy,
@@ -161,7 +162,7 @@ static int cooling_state_to_charger_limit_v1(struct charger_cooling_device *chg)
 			pr_notice("thermal set slave bat curr fail\n");
 			return ret;
 		}
-                pr_notice("thermal set slave bat curr success\n");
+		pr_debug("thermal set slave bat curr success\n");
 		power_supply_changed(chg->s_chg_psy);
 	}
 
@@ -275,7 +276,6 @@ static int charger_cooling_probe(struct platform_device *pdev)
 	charger_cdev->dev = dev;
 	charger_cdev->max_state = CHARGER_STATE_NUM - 1;
 	charger_cdev->throttle = charger_throttle;
-	charger_cdev->pdata = of_device_get_match_data(dev);
 	charger_cdev->type = get_charger_type();
 	charger_cdev->chg_psy = power_supply_get_by_name("mtk-master-charger");
 	if (charger_cdev->chg_psy == NULL || IS_ERR(charger_cdev->chg_psy)) {
@@ -302,12 +302,14 @@ static int charger_cooling_probe(struct platform_device *pdev)
 
 	cdev = thermal_of_cooling_device_register(np, charger_cdev->name,
 		charger_cdev, &charger_cooling_ops);
-	if (IS_ERR(cdev))
-		return -EINVAL;
+	if (IS_ERR(cdev)) {
+		sysfs_remove_group(kernel_kobj, &charger_cooler_attr_group);
+		return PTR_ERR(cdev);
+	}
 	charger_cdev->cdev = cdev;
 
 	platform_set_drvdata(pdev, charger_cdev);
-	dev_info(dev, "thermal  register %s done, id=%d\n", charger_cdev->name);
+	dev_info(dev, "thermal  register %s done, id=%d\n", charger_cdev->name, cdev->id);
 
 	return 0;
 }
@@ -319,6 +321,7 @@ static int charger_cooling_remove(struct platform_device *pdev)
 	charger_cdev = (struct charger_cooling_device *)platform_get_drvdata(pdev);
 
 	thermal_cooling_device_unregister(charger_cdev->cdev);
+	sysfs_remove_group(kernel_kobj, &charger_cooler_attr_group);
 	platform_set_drvdata(pdev, NULL);
 
 	return 0;

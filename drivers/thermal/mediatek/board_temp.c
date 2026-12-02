@@ -379,8 +379,6 @@ static int board_ntc_probe(struct platform_device *pdev)
 						ntc_info->adc_data);
 		if (ret)
 			return ret;
-
-		ntc_info->adc_data->is_initialized = true;
 	}
 
 	platform_set_drvdata(pdev, ntc_info);
@@ -410,6 +408,8 @@ static int board_ntc_probe(struct platform_device *pdev)
 			ret);
 		return ret;
 	}
+
+	ntc_info->adc_data->is_initialized = true;
 
 	return 0;
 }
