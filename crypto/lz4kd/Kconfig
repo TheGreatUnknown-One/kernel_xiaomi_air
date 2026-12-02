@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Kconfig for LZ4KD
+
+config LZ4KD
+	tristate "LZ4KD compression algorithm for ZRAM"
+	select CRYPTO_ALGAPI
+	select CRYPTO_ACOMP2
+	help
+	  LZ4KD compression algorithm with delta compression support,
+	  optimized for Android ZRAM. Can be built in-tree (=y) or as
+	  a loadable kernel module (=m).

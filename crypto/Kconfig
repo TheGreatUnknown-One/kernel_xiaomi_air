@@ -1837,6 +1837,8 @@ config CRYPTO_ZSTD
 	help
 	  This is the zstd algorithm.
 
+source "crypto/lz4kd/Kconfig"
+
 comment "Random Number Generation"
 
 config CRYPTO_ANSI_CPRNG
