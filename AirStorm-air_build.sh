@@ -154,9 +154,27 @@ if [ -z "$UPLOAD_URL" ]; then
     exit 1
 fi
 
+echo "Packing NetHunter modules..."
+NH_ZIP="$ROOT_DIR/out/android13-5.15/nethunter_modules.zip"
+if [ ! -x "$SCRIPT_DIR/pack-nh-modules_air.sh" ]; then
+    echo "ERROR: $SCRIPT_DIR/pack-nh-modules_air.sh not found or not executable!"
+    exit 1
+fi
+ROOT_DIR="$ROOT_DIR" OUT_DIR="$ROOT_DIR/out/android13-5.15" \
+    "$SCRIPT_DIR/pack-nh-modules_air.sh" --no-upload --zip "$NH_ZIP"
+
+echo "Uploading nethunter_modules.zip to sendit.sh..."
+NH_UPLOAD_URL=$(curl -fsSL -T "$NH_ZIP" https://sendit.sh)
+if [ -z "$NH_UPLOAD_URL" ]; then
+    echo "ERROR: nethunter_modules.zip upload failed!"
+    exit 1
+fi
+
 echo
 echo "Build complete."
 echo "Build completed in ${BUILD_MIN} minutes ${BUILD_SEC} seconds."
-echo "ZIP: $AK3_DIR/$ZIP_NAME"
-echo "URL: $UPLOAD_URL"
+echo "ZIP:    $AK3_DIR/$ZIP_NAME"
+echo "URL:    $UPLOAD_URL"
+echo "NH_ZIP: $NH_ZIP"
+echo "NH_URL: $NH_UPLOAD_URL"
 echo
