@@ -1223,15 +1223,48 @@ int32_t nvt_set_proximity_switch(uint8_t proximity_switch)
 	int32_t ret = 0;
 	int32_t i = 0;
 	int32_t retry = 5;
+	bool prox_en;
 
 	NVT_LOG("++\n");
 	NVT_LOG("set proximity switch: %d\n", proximity_switch);
 	NVT_LOG("tp_sensor_probe_switch: %d\n", tp_sensor_probe_switch);
-	if (tp_sensor_probe_switch == true) {
-	if ((ts->sensor_tp_fw_status == true) && (ts->sensor_tp_probe_status == true))
-	{
-		NVT_LOG("sensor_tp_probe_status_switch = %d\n",ts->sensor_tp_probe_status);
-		NVT_LOG("sensor_tp_fw_status_switch = %d\n",ts->sensor_tp_fw_status);
+
+	if (proximity_switch > 1) {
+		NVT_ERR("Invalid value! proximity_switch = %d\n", proximity_switch);
+		return -EINVAL;
+	}
+
+	if (tp_sensor_probe_switch != true) {
+		NVT_LOG("tp_sensor_probe_switch = %d\n", tp_sensor_probe_switch);
+		return 0;
+	}
+
+	if ((ts->sensor_tp_fw_status != true) || (ts->sensor_tp_probe_status != true)) {
+		NVT_LOG("sensor_tp_probe_status_switch = %d\n", ts->sensor_tp_probe_status);
+		NVT_LOG("sensor_tp_fw_status_switch = %d\n", ts->sensor_tp_fw_status);
+		return -1;
+	}
+
+	prox_en = (proximity_switch == 1);
+	if (tp_lcmname == 1) {
+		NVT_LOG("tp_lcmname = %d\n", tp_lcmname);
+		set_prox_lcd_reset_gpio_keep_high(prox_en);
+	} else if (tp_lcmname == 3) {
+		NVT_LOG("tp_lcmname = %d\n", tp_lcmname);
+		set_prox_lcd_reset_gpio_keep_high_c(prox_en);
+	} else {
+		NVT_LOG("tp_lcmname = %d\n", tp_lcmname);
+		return 0;
+	}
+
+	/*
+	 * Clear/set proximity state before msleep(35) so concurrent DRM/panel
+	 * blanking sees the updated proximity and panel-reset flags immediately.
+	 */
+	proximity_event = prox_en ? 1 : 0;
+
+	NVT_LOG("sensor_tp_probe_status_switch = %d\n", ts->sensor_tp_probe_status);
+	NVT_LOG("sensor_tp_fw_status_switch = %d\n", ts->sensor_tp_fw_status);
 
 	msleep(35);
 
@@ -1244,38 +1277,7 @@ int32_t nvt_set_proximity_switch(uint8_t proximity_switch)
 
 	for (i = 0; i < retry; i++) {
 		buf[0] = EVENT_MAP_HOST_CMD;
-		if (proximity_switch == 0) {
-			// proximity disable
-			if(tp_lcmname == 1) {
-				NVT_LOG("tp_lcmname = %d\n",tp_lcmname);
-				set_prox_lcd_reset_gpio_keep_high(false);
-			} else if (tp_lcmname == 3) {
-				NVT_LOG("tp_lcmname = %d\n",tp_lcmname);
-				set_prox_lcd_reset_gpio_keep_high_c(false);
-			} else {
-				NVT_LOG("tp_lcmname = %d\n",tp_lcmname);
-				return 0;
-			}
-			proximity_event = 0;
-			buf[1] = 0x86;
-		} else if (proximity_switch == 1) {
-			// proximity enable
-			if(tp_lcmname == 1) {
-				set_prox_lcd_reset_gpio_keep_high(true);
-			} else if (tp_lcmname == 3) {
-                                NVT_LOG("tp_lcmname = %d\n",tp_lcmname);
-                                set_prox_lcd_reset_gpio_keep_high_c(true);
-                        } else {
-                                NVT_LOG("tp_lcmname = %d\n",tp_lcmname);
-                                return 0;
-                        }
-			proximity_event = 1;
-			buf[1] = 0x85;
-		} else {
-			NVT_ERR("Invalid value! proximity_switch = %d\n", proximity_switch);
-			ret = -EINVAL;
-			goto out;
-		}
+		buf[1] = prox_en ? 0x85 : 0x86;
 		ret = CTP_SPI_WRITE(ts->client, buf, 2);
 		if (ret < 0) {
 			NVT_ERR("Write command fail!\n");
@@ -1287,8 +1289,8 @@ int32_t nvt_set_proximity_switch(uint8_t proximity_switch)
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0xFF;
 		CTP_SPI_READ(ts->client, buf, 2);
-        if (buf[1] == 0x00)
-            break;
+		if (buf[1] == 0x00)
+			break;
 	}
 
 	if (unlikely(i >= retry)) {
@@ -1302,15 +1304,6 @@ int32_t nvt_set_proximity_switch(uint8_t proximity_switch)
 out:
 	NVT_LOG("--\n");
 	return ret;
-} else {
-	NVT_LOG("sensor_tp_probe_status_switch = %d\n",ts->sensor_tp_probe_status);
-	NVT_LOG("sensor_tp_fw_status_switch = %d\n",ts->sensor_tp_fw_status);
-	return -1;
-}
-} else {
-	NVT_LOG("tp_sensor_probe_switch = %d\n",tp_sensor_probe_switch);
-	return 0;
-}
 }
 
 EXPORT_SYMBOL_GPL(nvt_set_proximity_switch);

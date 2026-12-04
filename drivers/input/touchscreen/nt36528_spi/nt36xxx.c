@@ -181,17 +181,50 @@ const struct mtk_chip_config spi_ctrdata = {
 #endif
 
 static uint8_t bTouchIsAwake = 0;
+static void nvt_irq_enable(bool enable);
+static void nvt_irq_wake_enable(bool enable);
+static bool nvt_ts_enter_sleep_locked(void);
+
 int lct_nvt_tp_proximity_switch_callback(bool flag)
 {
-        int rc = 0;
-        if (flag) {
-                rc = nvt_set_proximity_switch(1);
-                NVT_LOG("nvt enable proximity mode rc = %d\n",rc);
-        } else {
-                rc = nvt_set_proximity_switch(0);
-                NVT_LOG("nvt disable proximity mode rc = %d\n",rc);
-        }
-        return 0;
+	int rc = 0;
+	bool need_irq_disable = false;
+
+	mutex_lock(&ts->lock);
+	if (flag) {
+		rc = nvt_set_proximity_switch(1);
+		NVT_LOG("nvt enable proximity mode rc = %d\n", rc);
+	} else {
+		bool was_prox_suspended = ts->proximity_suspended && !bTouchIsAwake;
+
+		if (was_prox_suspended) {
+#if NVT_TOUCH_ESD_PROTECT
+			nvt_esd_check_enable(false);
+#endif
+			nvt_set_proximity_power_saving_switch(0);
+		}
+		rc = nvt_set_proximity_switch(0);
+		NVT_LOG("nvt disable proximity mode rc = %d\n", rc);
+		/*
+		 * If Keyguard/call disabled proximity after display blanking entered
+		 * proximity power-saving mode, complete the transition to sleep/DT2W.
+		 */
+		if (was_prox_suspended) {
+			ts->proximity_suspended = false;
+			need_irq_disable = nvt_ts_enter_sleep_locked();
+		}
+	}
+	mutex_unlock(&ts->lock);
+
+	if (need_irq_disable) {
+		nvt_irq_enable(false);
+		if (spi_geni_master_dev) {
+			if (pm_runtime_put(spi_geni_master_dev))
+				NVT_ERR("pm_runtime_put fail!\n");
+		}
+	}
+
+	return 0;
 }
 #if WAKEUP_GESTURE
 #define WAKEUP_OFF 4
@@ -1633,7 +1666,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
                 pm_wakeup_event(&ts->client->dev, 5000);
         }
 #ifdef CONFIG_PM
-	if (ts->dev_pm_suspend && ts->is_gesture_mode) {
+	if (ts->dev_pm_suspend && (ts->is_gesture_mode || ts->proximity_suspended)) {
 		ret = wait_for_completion_timeout(&ts->dev_pm_suspend_completion, msecs_to_jiffies(700));
 		if (!ret) {
 			NVT_ERR("system(spi) can't finished resuming procedure, skip it\n");
@@ -1643,6 +1676,14 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif
 #endif
 	mutex_lock(&ts->lock);
+	if (!bTouchIsAwake && !ts->proximity_suspended
+#if WAKEUP_GESTURE
+	    && !ts->is_gesture_mode
+#endif
+	) {
+		mutex_unlock(&ts->lock);
+		return IRQ_HANDLED;
+	}
 	if (ts->pen_support)
 		ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + PEN_DATA_LEN + 1);
 	else
@@ -2948,85 +2989,26 @@ static void nvt_ts_shutdown(struct spi_device *client)
 #endif
 }
 
-/*******************************************************
-Description:
-	Novatek touchscreen driver suspend function.
-
-return:
-	Executive outcomes. 0---succeed.
-*******************************************************/
-static int32_t nvt_ts_suspend(struct device *dev)
+static void nvt_irq_wake_enable(bool enable)
 {
-	uint8_t buf[4] = {0};
-#if MT_PROTOCOL_B
-	uint32_t i = 0;
-#endif
-	if (!bTouchIsAwake) {
-		NVT_LOG("Touch is already suspend\n");
-		return 0;
-	}
-#if WAKEUP_GESTURE
-if (!ts->is_gesture_mode) {
-	nvt_irq_enable(false);
-	NVT_LOG("NVT_IRQ_FALSE\n");
-	//spi bus pm_runtime_get
-	if (spi_geni_master_dev) {
-		if (pm_runtime_put(spi_geni_master_dev))
-			NVT_ERR("pm_runtime_put fail!\n");
+	if (enable) {
+		if (!ts->irq_wake_enabled) {
+			enable_irq_wake(ts->client->irq);
+			ts->irq_wake_enabled = true;
+		}
+	} else {
+		if (ts->irq_wake_enabled) {
+			disable_irq_wake(ts->client->irq);
+			ts->irq_wake_enabled = false;
+		}
 	}
 }
-#else
-	nvt_irq_enable(false);
-#endif
 
-#if NVT_TOUCH_ESD_PROTECT
-	NVT_LOG("cancel delayed work sync\n");
-	cancel_delayed_work_sync(&nvt_esd_check_work);
-	nvt_esd_check_enable(false);
-#endif /* #if NVT_TOUCH_ESD_PROTECT */
-
-	mutex_lock(&ts->lock);
-
-	if (ts->palm_sensor_switch) {
-		NVT_LOG("palm sensor ON, switch to OFF\n");
-		update_palm_sensor_value(0);
-		nvt_palm_sensor_cmd(0);
-		ts->palm_sensor_switch = false;
-	}
-
-	NVT_LOG("start\n");
-
-	bTouchIsAwake = 0;
-
-#if WAKEUP_GESTURE
-	if (ts->is_gesture_mode) {
-	//---write command to enter "wakeup gesture mode"---
-	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = 0x13;
-	CTP_SPI_WRITE(ts->client, buf, 2);
-
-	enable_irq_wake(ts->client->irq);
-
-	NVT_LOG("Enabled touch wakeup gesture\n");
-	} else {
-		//---write command to enter "deep sleep mode"---
-		buf[0] = EVENT_MAP_HOST_CMD;
-		buf[1] = 0x11;
-		CTP_SPI_WRITE(ts->client, buf, 2);
-		NVT_LOG("power off, enter sleep mode\n");
-	}
-
-#else // WAKEUP_GESTURE
-	//---write command to enter "deep sleep mode"---
-	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = 0x11;
-	CTP_SPI_WRITE(ts->client, buf, 2);
-#endif // WAKEUP_GESTURE
-
-	mutex_unlock(&ts->lock);
-
-	/* release all touches */
+static void nvt_ts_release_touches(void)
+{
 #if MT_PROTOCOL_B
+	uint32_t i = 0;
+
 	for (i = 0; i < ts->max_touch_num; i++) {
 		input_mt_slot(ts->input_dev, i);
 		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
@@ -3054,6 +3036,109 @@ if (!ts->is_gesture_mode) {
 		input_report_key(ts->pen_input_dev, BTN_STYLUS2, 0);
 		input_sync(ts->pen_input_dev);
 	}
+}
+
+/* Enter gesture wakeup (0x13) or deep sleep (0x11); caller holds ts->lock. */
+static bool nvt_ts_enter_sleep_locked(void)
+{
+	uint8_t buf[4] = {0};
+
+#if WAKEUP_GESTURE
+	if (ts->is_gesture_mode) {
+		//---write command to enter "wakeup gesture mode"---
+		buf[0] = EVENT_MAP_HOST_CMD;
+		buf[1] = 0x13;
+		CTP_SPI_WRITE(ts->client, buf, 2);
+
+		nvt_irq_wake_enable(true);
+
+		NVT_LOG("Enabled touch wakeup gesture\n");
+		return false;
+	}
+#endif // WAKEUP_GESTURE
+
+	nvt_irq_wake_enable(false);
+	//---write command to enter "deep sleep mode"---
+	buf[0] = EVENT_MAP_HOST_CMD;
+	buf[1] = 0x11;
+	CTP_SPI_WRITE(ts->client, buf, 2);
+	NVT_LOG("power off, enter sleep mode\n");
+	return true;
+}
+
+/*******************************************************
+Description:
+	Novatek touchscreen driver suspend function.
+
+return:
+	Executive outcomes. 0---succeed.
+*******************************************************/
+static int32_t nvt_ts_suspend(struct device *dev)
+{
+	bool need_irq_disable = false;
+
+	if (!bTouchIsAwake) {
+		NVT_LOG("Touch is already suspend\n");
+		return 0;
+	}
+
+#if NVT_TOUCH_ESD_PROTECT
+	NVT_LOG("cancel delayed work sync\n");
+	cancel_delayed_work_sync(&nvt_esd_check_work);
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	mutex_lock(&ts->lock);
+
+	if (!bTouchIsAwake) {
+		mutex_unlock(&ts->lock);
+		NVT_LOG("Touch is already suspend\n");
+		return 0;
+	}
+
+	if (proximity_event) {
+		/*
+		 * Keep touch IRQ and proximity power-saving sensing active so
+		 * moving away from the ear during a call reports PROX_FAR.
+		 */
+		nvt_set_proximity_power_saving_switch(1);
+		bTouchIsAwake = 0;
+		ts->proximity_suspended = true;
+		nvt_irq_wake_enable(true);
+		mutex_unlock(&ts->lock);
+
+		nvt_ts_release_touches();
+		NVT_LOG("proximity suspend end\n");
+		return 0;
+	}
+
+	if (ts->palm_sensor_switch) {
+		NVT_LOG("palm sensor ON, switch to OFF\n");
+		update_palm_sensor_value(0);
+		nvt_palm_sensor_cmd(0);
+		ts->palm_sensor_switch = false;
+	}
+
+	NVT_LOG("start\n");
+
+	bTouchIsAwake = 0;
+	ts->proximity_suspended = false;
+	need_irq_disable = nvt_ts_enter_sleep_locked();
+
+	mutex_unlock(&ts->lock);
+
+	if (need_irq_disable) {
+		nvt_irq_enable(false);
+		NVT_LOG("NVT_IRQ_FALSE\n");
+		//spi bus pm_runtime_get
+		if (spi_geni_master_dev) {
+			if (pm_runtime_put(spi_geni_master_dev))
+				NVT_ERR("pm_runtime_put fail!\n");
+		}
+	}
+
+	/* release all touches */
+	nvt_ts_release_touches();
 
 	msleep(50);
 
@@ -3078,6 +3163,9 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 	mutex_lock(&ts->lock);
 	NVT_LOG("start\n");
+
+	nvt_irq_wake_enable(false);
+	ts->proximity_suspended = false;
 
 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
 #if NVT_TOUCH_SUPPORT_HW_RST
@@ -3396,11 +3484,6 @@ static int nvt_mtk_drm_notifier_callback(struct notifier_block *nb,
         if (*blank == MTK_DISP_BLANK_POWERDOWN) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
 			NVT_LOG("proximity_event = %d\n", proximity_event);
-			/*
-			 * Keyguard disables virtual proximity right before blanking, while
-			 * nvt_set_proximity_switch(0) sleeps before clearing proximity_event.
-			 * Always suspend so gesture wake mode is armed on display off.
-			 */
 			nvt_ts_suspend(&ts->client->dev);
         }
 	} else if (event == MTK_DISP_EVENT_BLANK) {
