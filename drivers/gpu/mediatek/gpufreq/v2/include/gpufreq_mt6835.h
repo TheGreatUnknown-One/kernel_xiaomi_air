@@ -160,6 +160,24 @@ struct gpufreq_core_mask_info g_core_mask_table[] = {
 #define TEMPER_COMP_10_VOLT             (4375)          /* mV * 100 */
 
 /**************************************************
+ * MT6835M (SegmentID 2) Overclock Setting
+ **************************************************/
+/*
+ * SegmentID 2 (Dimensity 6100+) shares silicon with MT6835T (Dimensity 6300)
+ * and natively includes the 45-entry signed OPP table up to 1100 MHz.
+ * Unlock upbound index 2 (1072 MHz) strictly for MT6835M_SEGMENT with a
+ * TSMC 6nm voltage ceiling and MT6835T MCL50 AVS floor so lower-bin silicon
+ * cannot undervolt or overvolt above 850 mV VGPU / 900 mV VSRAM.
+ */
+#define MT6835M_OC_UPBOUND              (2)             /* signed[2] = 1072000 KHz */
+#define MT6835M_OC_BASE_FREQ            (962000)        /* KHz (stock SegmentID 2 max) */
+#define MT6835M_OC_MAX_VOLT             (85000)         /* mV x 100 (850.00 mV cap) */
+#define MT6835M_OC_MAX_VSRAM            (90000)         /* mV x 100 (900.00 mV cap) */
+#define MT6835M_OC_NOM_1100_VOLT        (76250)         /* mV x 100 (MT6835T MCL50) */
+#define MT6835M_OC_NOM_700_VOLT         (60000)         /* mV x 100 (MT6835T MCL50) */
+#define MT6835M_OC_VOLT_OFFSET          (625)           /* mV x 100 (+6.25 mV margin) */
+
+/**************************************************
  * SPM MTCMOS Setting
  **************************************************/
 /* bus protect control mask */

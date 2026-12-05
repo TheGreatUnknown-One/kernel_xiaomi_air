@@ -77,6 +77,8 @@ static void __gpufreq_measure_power(void);
 static void __iomem *__gpufreq_of_ioremap(const char *node_name, int idx);
 static void __gpufreq_interpolate_volt(void);
 static void __gpufreq_apply_restore_margin(unsigned int mode);
+static unsigned int __gpufreq_get_mt6835m_oc_floor(unsigned int freq);
+static void __gpufreq_apply_mt6835m_oc_guard(bool apply_offset, bool update_margin);
 static void __gpufreq_update_shared_status_opp_table(void);
 static void __gpufreq_update_shared_status_adj_table(void);
 static void __gpufreq_update_shared_status_init_reg(void);
@@ -776,7 +778,11 @@ int __gpufreq_generic_commit_gpu(int target_oppidx, enum gpufreq_dvfs_state key)
 	/* temperature compensation check */
 	target_volt = (int)target_volt + g_temper_comp_nf_vgpu;
 
-	/* clamp to signoff */
+	/* clamp to signoff (keep SegmentID 2 OC OPPs within 850 mV TSMC 6nm cap) */
+	if (g_gpu.segment_id == MT6835M_SEGMENT &&
+	    target_freq > MT6835M_OC_BASE_FREQ &&
+	    target_volt > MT6835M_OC_MAX_VOLT)
+		target_volt = MT6835M_OC_MAX_VOLT;
 	if (target_volt > GPU_MAX_SIGNOFF_VOLT)
 		target_volt = GPU_MAX_SIGNOFF_VOLT;
 
@@ -1427,6 +1433,8 @@ static void __gpufreq_apply_restore_margin(unsigned int mode)
 		GPUFREQ_LOGD("Margin mode: %d, GPU[%d] Volt: %d, Vsram: %d",
 			mode, i, working_table[i].volt, working_table[i].vsram);
 	}
+
+	__gpufreq_apply_mt6835m_oc_guard(mode != 0, false);
 
 	mutex_unlock(&gpufreq_lock);
 }
@@ -3544,6 +3552,68 @@ static void __gpufreq_init_acp(void)
 	writel(val, IFNFRA_AO_BASE + 0x290);
 }
 
+static unsigned int __gpufreq_get_mt6835m_oc_floor(unsigned int freq)
+{
+	int slope = 0;
+	unsigned int floor_volt = 0;
+
+	slope = (int)(MT6835M_OC_NOM_1100_VOLT * 100 - MT6835M_OC_NOM_700_VOLT * 100) /
+		(int)(1100 - 700);
+	floor_volt = (MT6835M_OC_NOM_700_VOLT * 100 +
+		slope * (int)(freq / 1000 - 700)) / 100;
+
+	return VOLT_NORMALIZATION(floor_volt);
+}
+
+/*
+ * Enforce safe VGPU/VSRAM bounds on SegmentID 2 OPPs above 962 MHz without
+ * altering the shared signed_table used by native Dimensity 6300 (SegmentID 3).
+ * Must be called with gpufreq_lock held or during single-threaded probe init.
+ */
+static void __gpufreq_apply_mt6835m_oc_guard(bool apply_offset, bool update_margin)
+{
+	struct gpufreq_opp_info *working_table = g_gpu.working_table;
+	struct gpufreq_opp_info *signed_table = g_gpu.signed_table;
+	unsigned int volt = 0, vsram = 0, floor_volt = 0, signoff_volt = 0;
+	int i = 0;
+
+	if (g_gpu.segment_id != MT6835M_SEGMENT || !working_table || !signed_table)
+		return;
+
+	for (i = g_gpu.opp_num - 1; i >= 0; i--) {
+		if (working_table[i].freq <= MT6835M_OC_BASE_FREQ)
+			continue;
+
+		volt = working_table[i].volt;
+		if (apply_offset)
+			volt += MT6835M_OC_VOLT_OFFSET;
+		volt = VOLT_NORMALIZATION(volt);
+
+		floor_volt = __gpufreq_get_mt6835m_oc_floor(working_table[i].freq);
+		if (volt < floor_volt)
+			volt = floor_volt;
+		if ((i + 1) < g_gpu.opp_num && volt < working_table[i + 1].volt)
+			volt = working_table[i + 1].volt;
+		if (volt > MT6835M_OC_MAX_VOLT)
+			volt = MT6835M_OC_MAX_VOLT;
+
+		vsram = __gpufreq_get_vsram_by_vgpu(volt);
+		if (vsram > MT6835M_OC_MAX_VSRAM)
+			vsram = MT6835M_OC_MAX_VSRAM;
+		if (volt > vsram)
+			volt = vsram;
+
+		working_table[i].volt = volt;
+		working_table[i].vsram = vsram;
+		if (update_margin) {
+			signoff_volt = signed_table[g_gpu.segment_upbound + i].volt +
+				signed_table[g_gpu.segment_upbound + i].margin;
+			working_table[i].margin = (signoff_volt > volt) ?
+				(signoff_volt - volt) : 0;
+		}
+	}
+}
+
 /*
  * 1. init OPP segment range
  * 2. init segment/working OPP table
@@ -3567,9 +3637,9 @@ static void __gpufreq_init_opp_table(void)
 	/* init GPU OPP table */
 	/* init OPP segment range */
 	segment_id = g_gpu.segment_id;
-	/* Next-C+(23E+) GPU FREQ: 962MHz */
+	/* Next-C+(23E+) GPU FREQ: promote SegmentID 2 from 962MHz to 1072MHz */
 	if (segment_id == MT6835M_SEGMENT)
-		g_gpu.segment_upbound = 10;
+		g_gpu.segment_upbound = MT6835M_OC_UPBOUND;
 	/* Next-C++(23E++) GPU FREQ: 1100MHz */
 	else if (segment_id == MT6835T_SEGMENT)
 		g_gpu.segment_upbound = 0;
@@ -3619,6 +3689,8 @@ static void __gpufreq_init_opp_table(void)
 			i, g_gpu.working_table[i].freq, g_gpu.working_table[i].volt,
 			g_gpu.working_table[i].vsram, g_gpu.working_table[i].margin);
 	}
+
+	__gpufreq_apply_mt6835m_oc_guard(true, true);
 
 	/* set power info to working table */
 	__gpufreq_measure_power();
