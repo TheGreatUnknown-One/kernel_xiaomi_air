@@ -139,13 +139,23 @@ if [ ! -f "$DIST_DIR/Image.gz" ]; then
     echo "ERROR: Image.gz not found!"
     exit 1
 fi
+if [ ! -x "$SCRIPT_DIR/pack-nh-modules_air.sh" ]; then
+    echo "ERROR: $SCRIPT_DIR/pack-nh-modules_air.sh not found or not executable!"
+    exit 1
+fi
+
+echo "Staging latest compiled NetHunter modules into AnyKernel3..."
+ROOT_DIR="$ROOT_DIR" OUT_DIR="$ROOT_DIR/out/android13-5.15" \
+    "$SCRIPT_DIR/pack-nh-modules_air.sh" --ak3-dir "$AK3_DIR"
+
+rm -rf "$AK3_DIR/modules" "$AK3_DIR/patch" "$AK3_DIR/ramdisk"
 rm -f "$AK3_DIR/Image.gz"
 cp "$DIST_DIR/Image.gz" "$AK3_DIR/"
 cd "$AK3_DIR"
 find . -maxdepth 1 -name "*.zip" -delete
 
 echo "Creating flashable zip..."
-zip -r9 "$ZIP_NAME" ./*
+zip -r9 "$ZIP_NAME" ./* -x README.md
 
 echo "Uploading to sendit.sh..."
 UPLOAD_URL=$(curl -fsSL -T "$ZIP_NAME" https://sendit.sh)

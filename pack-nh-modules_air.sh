@@ -32,6 +32,7 @@ DIST="$OUT_BASE/dist"
 STAGING="$OUT_BASE/staging/lib/modules"
 OUT="$OUT_BASE/nethunter_modules"
 ZIP="$OUT_BASE/nethunter_modules.zip"
+AK3_DIR=""
 DO_UPLOAD=1
 
 while [ "$#" -gt 0 ]; do
@@ -44,8 +45,12 @@ while [ "$#" -gt 0 ]; do
             ZIP="$2"
             shift 2
             ;;
+        --ak3-dir)
+            AK3_DIR="$2"
+            shift 2
+            ;;
         -h|--help)
-            echo "Usage: $0 [--no-upload] [--zip <output.zip>]"
+            echo "Usage: $0 [--no-upload] [--zip <output.zip>] [--ak3-dir <AnyKernel3_dir>]"
             exit 0
             ;;
         *)
@@ -72,11 +77,22 @@ if [ -z "$DEP_FILE" ]; then
 fi
 META_DIR="$(dirname "$DEP_FILE")"
 
-mkdir -p "$OUT" "$(dirname "$ZIP")"
+KREL="$(basename "$META_DIR")"
 
-echo "[*] Cleaning output..."
-rm -rf "$OUT"/*
-rm -f "$ZIP"
+if [ -n "$AK3_DIR" ]; then
+    AK3_NH_DIR="$AK3_DIR/nh_modules"
+    AK3_KO_DIR="$AK3_NH_DIR/ko"
+    echo "[*] Cleaning AnyKernel3 module staging dir: $AK3_NH_DIR"
+    rm -rf "$AK3_NH_DIR"
+    mkdir -p "$AK3_KO_DIR"
+    COPY_DEST="$AK3_KO_DIR"
+else
+    mkdir -p "$OUT" "$(dirname "$ZIP")"
+    echo "[*] Cleaning output..."
+    rm -rf "$OUT"/*
+    rm -f "$ZIP"
+    COPY_DEST="$OUT"
+fi
 
 echo "[*] Workspace root: $ROOT_DIR"
 echo "[*] Metadata dir:   $META_DIR"
@@ -162,13 +178,16 @@ OPTIONAL_MODULES=(
 echo "[*] Copying modules..."
 MISSING_REQUIRED=0
 LOADED_LIST=()
+STAGED_KOS=()
 
 for mod in "${MODULES[@]}"; do
     found=$(find "$DIST" -maxdepth 2 -name "$mod" 2>/dev/null | head -1)
     if [ -n "$found" ]; then
         echo "  + $(basename "$found")"
-        cp -a "$found" "$OUT/"
+        cp -a "$found" "$COPY_DEST/"
+        chmod 644 "$COPY_DEST/$(basename "$found")"
         LOADED_LIST+=("${mod%.ko}")
+        STAGED_KOS+=("$mod")
     else
         echo "  ! Missing required module: $mod" >&2
         MISSING_REQUIRED=$((MISSING_REQUIRED + 1))
@@ -179,14 +198,93 @@ for mod in "${OPTIONAL_MODULES[@]}"; do
     found=$(find "$DIST" -maxdepth 2 -name "$mod" 2>/dev/null | head -1)
     if [ -n "$found" ]; then
         echo "  + $(basename "$found") (optional)"
-        cp -a "$found" "$OUT/"
+        cp -a "$found" "$COPY_DEST/"
+        chmod 644 "$COPY_DEST/$(basename "$found")"
         LOADED_LIST+=("${mod%.ko}")
+        STAGED_KOS+=("$mod")
     fi
 done
 
 if [ "$MISSING_REQUIRED" -gt 0 ]; then
     echo "ERROR: $MISSING_REQUIRED required NetHunter module(s) missing from $DIST" >&2
     exit 1
+fi
+
+if [ -n "$AK3_DIR" ]; then
+    echo "[*] Generating AnyKernel3 module metadata..."
+    printf '%s\n' "${STAGED_KOS[@]}" > "$AK3_NH_DIR/modules.load"
+
+    DEPMOD_BIN=$(command -v depmod 2>/dev/null || true)
+    if [ -z "$DEPMOD_BIN" ]; then
+        for cand in /usr/sbin/depmod /sbin/depmod; do
+            if [ -x "$cand" ]; then
+                DEPMOD_BIN="$cand"
+                break
+            fi
+        done
+    fi
+
+    if [ -n "$DEPMOD_BIN" ]; then
+        TMP_DEP=$(mktemp -d)
+        TMP_MOD_DIR="$TMP_DEP/lib/modules/$KREL"
+        mkdir -p "$TMP_MOD_DIR"
+        for ko in "$AK3_KO_DIR"/*.ko; do
+            ln -s "$(realpath "$ko")" "$TMP_MOD_DIR/$(basename "$ko")"
+        done
+        : > "$TMP_MOD_DIR/modules.order"
+        : > "$TMP_MOD_DIR/modules.builtin"
+        "$DEPMOD_BIN" -b "$TMP_DEP" "$KREL"
+
+        sed -E 's/(^| )([A-Za-z0-9_.+-]+\.ko)/\1@PREFIX@\2/g' \
+            "$TMP_MOD_DIR/modules.dep" > "$AK3_NH_DIR/modules.dep"
+
+        {
+            echo "# BEGIN AIRSTORM NH ALIASES"
+            grep -v '^#' "$TMP_MOD_DIR/modules.alias" | sed '/^[[:space:]]*$/d' || true
+            echo "# END AIRSTORM NH ALIASES"
+        } > "$AK3_NH_DIR/modules.alias"
+
+        SOFTDEP_LINES=$(grep -v '^#' "$TMP_MOD_DIR/modules.softdep" | sed '/^[[:space:]]*$/d' || true)
+        if [ -n "$SOFTDEP_LINES" ]; then
+            {
+                echo "# BEGIN AIRSTORM NH SOFTDEP"
+                printf '%s\n' "$SOFTDEP_LINES"
+                echo "# END AIRSTORM NH SOFTDEP"
+            } > "$AK3_NH_DIR/modules.softdep"
+        fi
+        rm -rf "$TMP_DEP"
+    else
+        echo "  ! depmod not found; filtering staging metadata..." >&2
+        awk '
+            NR==FNR { want[$1]=1; next }
+            {
+                t=$0; sub(/:.*/, "", t); sub(/.*\//, "", t);
+                if (t in want) {
+                    n=split($0, a, " ");
+                    out="";
+                    for (i=1; i<=n; i++) {
+                        sub(/.*\//, "", a[i]);
+                        if (i == 1) out = "@PREFIX@" a[i];
+                        else out = out " @PREFIX@" a[i];
+                    }
+                    print out;
+                }
+            }
+        ' "$AK3_NH_DIR/modules.load" "$META_DIR/modules.dep" > "$AK3_NH_DIR/modules.dep"
+
+        {
+            echo "# BEGIN AIRSTORM NH ALIASES"
+            awk '
+                NR==FNR { m=$1; sub(/\.ko$/, "", m); gsub(/-/, "_", m); want[m]=1; next }
+                $1 == "alias" { last=$NF; gsub(/-/, "_", last); if (last in want) print $0 }
+            ' "$AK3_NH_DIR/modules.load" "$META_DIR/modules.alias"
+            echo "# END AIRSTORM NH ALIASES"
+        } > "$AK3_NH_DIR/modules.alias"
+    fi
+
+    chmod 644 "$AK3_NH_DIR"/modules.*
+    echo "[✓] Staged ${#STAGED_KOS[@]} modules into $AK3_NH_DIR"
+    exit 0
 fi
 
 echo "[*] Copying metadata..."
