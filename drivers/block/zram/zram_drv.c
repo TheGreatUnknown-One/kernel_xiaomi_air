@@ -1033,6 +1033,15 @@ static ssize_t comp_algorithm_store(struct device *dev,
 		return -EBUSY;
 	}
 
+#ifdef CONFIG_ZRAM_DEF_COMP_LZ4KD
+	/* Keep lz4kd pinned so userspace init scripts cannot override it at boot */
+	if (!strcmp(zram->compressor, "lz4kd") &&
+	    zcomp_available_algorithm("lz4kd")) {
+		up_write(&zram->init_lock);
+		return len;
+	}
+#endif
+
 	strcpy(zram->compressor, compressor);
 	up_write(&zram->init_lock);
 	return len;
@@ -1417,12 +1426,13 @@ compress_again:
 
 	dst = zs_map_object(zram->mem_pool, handle, ZS_MM_WO);
 
-	src = zstrm->buffer;
-	if (comp_len == PAGE_SIZE)
+	if (comp_len == PAGE_SIZE) {
 		src = kmap_atomic(page);
-	memcpy(dst, src, comp_len);
-	if (comp_len == PAGE_SIZE)
+		copy_page(dst, src);
 		kunmap_atomic(src);
+	} else {
+		memcpy(dst, zstrm->buffer, comp_len);
+	}
 
 	zcomp_stream_put(zram->comp);
 	zs_unmap_object(zram->mem_pool, handle);

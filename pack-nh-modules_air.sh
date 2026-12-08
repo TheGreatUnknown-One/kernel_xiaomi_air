@@ -175,7 +175,7 @@ OPTIONAL_MODULES=(
     rtl88x2bu.ko
 )
 
-# GPU OC (1072 MHz MT6835M) + transitive dependencies + leaf thermal fix modules
+# GPU OC (1072 MHz MT6835M), thermal fixes, and ZRAM (LZ4KD) modules to auto-load
 GPU_THERMAL_MODULES=(
     mtk-mbox.ko
     mtk_rpmsg_mbox.ko
@@ -194,6 +194,8 @@ GPU_THERMAL_MODULES=(
     mtk_gpufreq_mt6835.ko
     board_temp.ko
     charger_cooling.ko
+    zsmalloc.ko
+    zram.ko
 )
 
 # Existing vendor_boot modules to replace when present on the target ROM
@@ -379,8 +381,6 @@ VENDOR_BOOT_REPLACE_MODULES=(
     usb_meta.ko
     vcp_status.ko
     xhci-mtk-hcd-v2.ko
-    zram.ko
-    zsmalloc.ko
 )
 
 # Stock HyperOS 2 modules whose ABI differs from OSS (held when Xiaomi stock-only modules exist)
