@@ -166,16 +166,17 @@ struct gpufreq_core_mask_info g_core_mask_table[] = {
  * SegmentID 2 (Dimensity 6100+) shares silicon with MT6835T (Dimensity 6300)
  * and natively includes the 45-entry signed OPP table up to 1100 MHz.
  * Unlock upbound index 2 (1072 MHz) strictly for MT6835M_SEGMENT with a
- * TSMC 6nm voltage ceiling and MT6835T MCL50 AVS floor so lower-bin silicon
- * cannot undervolt or overvolt above 850 mV VGPU / 900 mV VSRAM.
+ * TSMC 6nm MCL50 AVS floor + extra bin margin (+18.75 mV) while capping the
+ * working table at MediaTek's 1072 MHz signoff voltage (887.5 mV) so marginal
+ * bins and cold-temperature compensation can scale safely up to 900 mV.
  */
 #define MT6835M_OC_UPBOUND              (2)             /* signed[2] = 1072000 KHz */
 #define MT6835M_OC_BASE_FREQ            (962000)        /* KHz (stock SegmentID 2 max) */
-#define MT6835M_OC_MAX_VOLT             (85000)         /* mV x 100 (850.00 mV cap) */
+#define MT6835M_OC_MAX_VOLT             (88750)         /* mV x 100 (1072 MHz signoff cap) */
 #define MT6835M_OC_MAX_VSRAM            (90000)         /* mV x 100 (900.00 mV cap) */
 #define MT6835M_OC_NOM_1100_VOLT        (76250)         /* mV x 100 (MT6835T MCL50) */
 #define MT6835M_OC_NOM_700_VOLT         (60000)         /* mV x 100 (MT6835T MCL50) */
-#define MT6835M_OC_VOLT_OFFSET          (625)           /* mV x 100 (+6.25 mV margin) */
+#define MT6835M_OC_VOLT_OFFSET          (1875)          /* mV x 100 (+18.75 mV margin) */
 
 /**************************************************
  * SPM MTCMOS Setting

@@ -778,11 +778,7 @@ int __gpufreq_generic_commit_gpu(int target_oppidx, enum gpufreq_dvfs_state key)
 	/* temperature compensation check */
 	target_volt = (int)target_volt + g_temper_comp_nf_vgpu;
 
-	/* clamp to signoff (keep SegmentID 2 OC OPPs within 850 mV TSMC 6nm cap) */
-	if (g_gpu.segment_id == MT6835M_SEGMENT &&
-	    target_freq > MT6835M_OC_BASE_FREQ &&
-	    target_volt > MT6835M_OC_MAX_VOLT)
-		target_volt = MT6835M_OC_MAX_VOLT;
+	/* clamp to signoff (allow cold-temp compensation up to 900 mV) */
 	if (target_volt > GPU_MAX_SIGNOFF_VOLT)
 		target_volt = GPU_MAX_SIGNOFF_VOLT;
 
@@ -3590,6 +3586,8 @@ static void __gpufreq_apply_mt6835m_oc_guard(bool apply_offset, bool update_marg
 		volt = VOLT_NORMALIZATION(volt);
 
 		floor_volt = __gpufreq_get_mt6835m_oc_floor(working_table[i].freq);
+		if (apply_offset)
+			floor_volt = VOLT_NORMALIZATION(floor_volt + MT6835M_OC_VOLT_OFFSET);
 		if (volt < floor_volt)
 			volt = floor_volt;
 		if ((i + 1) < g_gpu.opp_num && volt < working_table[i + 1].volt)
