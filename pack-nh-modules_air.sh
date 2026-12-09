@@ -70,12 +70,29 @@ if [ ! -d "$STAGING" ]; then
     exit 1
 fi
 
-DEP_FILE=$(find "$STAGING" -name modules.dep 2>/dev/null | head -1)
-if [ -z "$DEP_FILE" ]; then
-    echo "ERROR: modules.dep not found under $STAGING" >&2
-    exit 1
+# Resolve exact kernel release / metadata dir for the latest build
+KERNEL_RELEASE=""
+for krel_file in "$OUT_BASE"/kernel-*/include/config/kernel.release "$OUT_BASE"/include/config/kernel.release; do
+    if [ -f "$krel_file" ]; then
+        KERNEL_RELEASE="$(tr -d '[:space:]' < "$krel_file")"
+        if [ -n "$KERNEL_RELEASE" ] && [ -f "$STAGING/$KERNEL_RELEASE/modules.dep" ]; then
+            META_DIR="$STAGING/$KERNEL_RELEASE"
+            break
+        fi
+    fi
+done
+
+if [ -z "${META_DIR:-}" ]; then
+    DEP_FILE=$(find "$STAGING" -name modules.dep -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+    if [ -z "$DEP_FILE" ]; then
+        DEP_FILE=$(find "$STAGING" -name modules.dep 2>/dev/null | head -1)
+    fi
+    if [ -z "$DEP_FILE" ]; then
+        echo "ERROR: modules.dep not found under $STAGING" >&2
+        exit 1
+    fi
+    META_DIR="$(dirname "$DEP_FILE")"
 fi
-META_DIR="$(dirname "$DEP_FILE")"
 
 KREL="$(basename "$META_DIR")"
 
@@ -89,7 +106,7 @@ if [ -n "$AK3_DIR" ]; then
 else
     mkdir -p "$OUT" "$(dirname "$ZIP")"
     echo "[*] Cleaning output..."
-    rm -rf "$OUT"/*
+    rm -rf "${OUT:?}"/*
     rm -f "$ZIP"
     COPY_DEST="$OUT"
 fi
@@ -198,191 +215,6 @@ GPU_THERMAL_MODULES=(
     zram.ko
 )
 
-# Existing vendor_boot modules to replace when present on the target ROM
-VENDOR_BOOT_REPLACE_MODULES=(
-    8250_mtk.ko
-    adapter_class.ko
-    aee_aed.ko
-    aee_hangdet.ko
-    aee_rs.ko
-    arm_dsu_pmu.ko
-    blocktag.ko
-    bootprof.ko
-    bus-parity.ko
-    cache-parity.ko
-    charger_class.ko
-    clk-bringup.ko
-    clk-chk-mt6835.ko
-    clk-common.ko
-    clk-dbg-mt6835.ko
-    clk-disable-unused.ko
-    clk-fmeter-mt6835.ko
-    clk-mt6835-adsp.ko
-    clk-mt6835-bus.ko
-    clk-mt6835-cam.ko
-    clk-mt6835-img.ko
-    clk-mt6835-imgsys1.ko
-    clk-mt6835-mdpsys.ko
-    clk-mt6835-mfgcfg.ko
-    clk-mt6835-mmsys.ko
-    clk-mt6835-nemi_reg.ko
-    clk-mt6835-peri.ko
-    clk-mt6835-scp_iic.ko
-    clk-mt6835-sramrc_apb.ko
-    clk-mt6835-vcodec.ko
-    clk-mt6835.ko
-    clkbuf.ko
-    cmdq-platform-mt6835.ko
-    cmdq_helper_inf.ko
-    cqhci.ko
-    dbgtop-drm.ko
-    device-apc-common.ko
-    device-apc-mt6835.ko
-    dsi_panel_c3v_35_03_0b_hd_vdo.ko
-    dsi_panel_c3v_43_02_0a_hd_vdo.ko
-    dsi_panel_c3v_43_02_0c_hd_vdo.ko
-    dsi_panel_c3v_null_hd_vdo.ko
-    emi-mpu.ko
-    emi.ko
-    extcon-mtk-usb.ko
-    extdev_io_class.ko
-    fusb304.ko
-    i2c-mt65xx.ko
-    iommu_debug.ko
-    iommu_secure.ko
-    iommu_test.ko
-    irq-dbg.ko
-    leds-mtk-disp.ko
-    leds-mtk-pwm.ko
-    leds-mtk.ko
-    load_track.ko
-    log_store.ko
-    mcDrvModule.ko
-    mediatek-cpufreq-hw.ko
-    mediatek-drm-gateic.ko
-    mediatek-drm-panel-drv.ko
-    mediatek-drm.ko
-    mitee.ko
-    mmprofile.ko
-    mmqos-common.ko
-    mmqos-mt6835.ko
-    monitor_hang.ko
-    mrdump.ko
-    mt6315-regulator.ko
-    mt6375-adc.ko
-    mt6375-auxadc.ko
-    mt6375-battery.ko
-    mt6375.ko
-    mt6377-battery.ko
-    mt6377-clkbuf.ko
-    mt6377-regulator.ko
-    mt6577_auxadc.ko
-    mt6835_dcm.ko
-    mtk-cmdq-drv-ext.ko
-    mtk-cqdma.ko
-    mtk-dvfsrc-devfreq.ko
-    mtk-dvfsrc-helper.ko
-    mtk-dvfsrc-regulator.ko
-    mtk-dvfsrc.ko
-    mtk-emi.ko
-    mtk-icc-core.ko
-    mtk-kpd.ko
-    mtk-mbox-mailbox.ko
-    mtk-mmc-dbg.ko
-    mtk-mmc.ko
-    mtk-mmdvfs-debug.ko
-    mtk-mmdvfs-ftrace.ko
-    mtk-mmdvfs-v3.ko
-    mtk-mmdvfs.ko
-    mtk-mminfra-debug.ko
-    mtk-mminfra-imax.ko
-    mtk-mml.ko
-    mtk-pm-domain-disable-unused.ko
-    mtk-pmic-keys.ko
-    mtk-pmic-wrap.ko
-    mtk-scpsys-bringup.ko
-    mtk-scpsys-mt6835.ko
-    mtk-scpsys.ko
-    mtk-smi-dbg.ko
-    mtk-smi.ko
-    mtk-socinfo.ko
-    mtk-spmi-pmic-adc.ko
-    mtk-spmi-pmic.ko
-    mtk-swpm-perf-arm-pmu.ko
-    mtk-uart-apdma.ko
-    mtk_charger_algorithm_class.ko
-    mtk_charger_framework.ko
-    mtk_chg_type_det.ko
-    mtk_dcm.ko
-    mtk_disp_notify.ko
-    mtk_dramc.ko
-    mtk_iommu.ko
-    mtk_panel_ext.ko
-    mtk_pd_adapter.ko
-    mtk_pd_charging.ko
-    mtk_printk_ctrl.ko
-    mtk_slbc.ko
-    mtk_sync.ko
-    mtk_wdt.ko
-    mtu3.ko
-    mux_switch.ko
-    nvmem_mtk-devinfo.ko
-    panel-alpha-jdi-nt36672e-cphy-vdo-no-dsc.ko
-    panel-alpha-jdi-nt36672e-cphy-vdo-wo-dsc-60hz.ko
-    panel-alpha-jdi-nt36672e-cphy-vdo-wo-dsc-hfp.ko
-    panel-alpha-jdi-nt36672e-vdo-120hz-6382.ko
-    panel-alpha-jdi-nt36672e-vdo-60hz.ko
-    panel-truly-nt35595-cmd.ko
-    panel-truly-td4330-cmd.ko
-    panel-truly-td4330-vdo.ko
-    pd-chk-mt6835.ko
-    pd_dbg_info.ko
-    phy-mtk-tphy.ko
-    phy-mtk-ufs.ko
-    pidmap.ko
-    pinctrl-mt6835.ko
-    pinctrl-mtk-common-v2_debug.ko
-    pinctrl-mtk-v2.ko
-    powerhal_cpu_ctrl.ko
-    ps5169.ko
-    pwm-mtk-disp.ko
-    reboot-mode.ko
-    regmap-spmi.ko
-    regulator-vibrator.ko
-    reset-ti-syscon.ko
-    rpmb-mtk.ko
-    rpmb.ko
-    rt4831a_drv.ko
-    rt5133-regulator.ko
-    rt_pd_manager.ko
-    rtc-mt6685.ko
-    sc8989x_charger.ko
-    sec-rng.ko
-    sec.ko
-    simtray.ko
-    spi-mt65xx.ko
-    spi_slave.ko
-    spmi-mtk-mpu.ko
-    spmi-mtk-pmif.ko
-    syscon-reboot-mode.ko
-    system_heap.ko
-    tcpc_class.ko
-    tcpc_rt1711h.ko
-    tcpci_late_sync.ko
-    tee.ko
-    teeperf.ko
-    timer-mediatek.ko
-    tinysys-scmi.ko
-    uarthub_drv.ko
-    ufs-mediatek-dbg.ko
-    ufs-mediatek-mod.ko
-    uload_ind.ko
-    usb_boost.ko
-    usb_meta.ko
-    vcp_status.ko
-    xhci-mtk-hcd-v2.ko
-)
-
 # Stock HyperOS 2 modules whose ABI differs from OSS (held when Xiaomi stock-only modules exist)
 XIAOMI_ABI_HOLD_MODULES=(
     aee_rs.ko
@@ -392,6 +224,7 @@ XIAOMI_ABI_HOLD_MODULES=(
     cqhci.ko
     dsi_panel_c3v_35_03_0b_hd_vdo.ko
     dsi_panel_c3v_43_02_0a_hd_vdo.ko
+    dsi_panel_c3v_43_02_0c_hd_vdo.ko
     dsi_panel_c3v_46_02_0c_hd_vdo.ko
     dsi_panel_c3v_null_hd_vdo.ko
     extcon-mtk-usb.ko
@@ -430,62 +263,181 @@ XIAOMI_ABI_HOLD_MODULES=(
     xm_smart_chg.ko
 )
 
+read_list_items() {
+    sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$1"
+}
+
+if [ -n "$AK3_DIR" ] && [ -d "$AK3_DIR/modules" ]; then
+    echo "[*] Loading module lists from $AK3_DIR/modules..."
+    [ -f "$AK3_DIR/modules/modules.list.nethunter" ] && \
+        mapfile -t MODULES < <(read_list_items "$AK3_DIR/modules/modules.list.nethunter")
+    [ -f "$AK3_DIR/modules/modules.list.nethunter_optional" ] && \
+        mapfile -t OPTIONAL_MODULES < <(read_list_items "$AK3_DIR/modules/modules.list.nethunter_optional")
+    [ -f "$AK3_DIR/modules/modules.list.gpu_thermal" ] && \
+        mapfile -t GPU_THERMAL_MODULES < <(read_list_items "$AK3_DIR/modules/modules.list.gpu_thermal")
+    [ -f "$AK3_DIR/modules/xiaomi_hold.list" ] && \
+        mapfile -t XIAOMI_ABI_HOLD_MODULES < <(read_list_items "$AK3_DIR/modules/xiaomi_hold.list")
+fi
+
+echo "[*] Kernel release: $KREL"
 echo "[*] Copying modules..."
+
+MODINFO_BIN=$(command -v modinfo 2>/dev/null || true)
+if [ -z "$MODINFO_BIN" ]; then
+    for cand in /usr/sbin/modinfo /sbin/modinfo; do
+        if [ -x "$cand" ]; then
+            MODINFO_BIN="$cand"
+            break
+        fi
+    done
+fi
+
+get_mod_vermagic() {
+    local ko="$1" vm=""
+    if [ -n "$MODINFO_BIN" ]; then
+        vm=$("$MODINFO_BIN" -F vermagic "$ko" 2>/dev/null || true)
+    fi
+    if [ -z "$vm" ] && command -v strings >/dev/null 2>&1; then
+        vm=$(strings "$ko" 2>/dev/null | sed -n 's/^vermagic=//p' | head -n1 || true)
+    fi
+    printf '%s' "$vm"
+}
+
+vermagic_matches_krel() {
+    local vm="$1"
+    case "$vm" in
+        "$KREL "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+find_fresh_ko() {
+    local mod="$1" cand vm
+    while IFS= read -r cand; do
+        [ -f "$cand" ] || continue
+        vm=$(get_mod_vermagic "$cand")
+        if vermagic_matches_krel "$vm"; then
+            printf '%s\n' "$cand"
+            return 0
+        fi
+        if [ -z "$vm" ] && [ -z "$MODINFO_BIN" ] && ! command -v strings >/dev/null 2>&1; then
+            printf '%s\n' "$cand"
+            return 0
+        fi
+    done < <(
+        find "$DIST" -maxdepth 2 -type f -name "$mod" 2>/dev/null
+        find "$META_DIR" -type f -name "$mod" 2>/dev/null
+    )
+    return 1
+}
+
 MISSING_REQUIRED=0
 LOADED_LIST=()
 STAGED_LOAD_KOS=()
 ALL_STAGED_KOS=()
+declare -A STAGED_SET
+
+stage_ko() {
+    local src="$1"
+    local name
+    name="$(basename "$src")"
+    if [ -n "${STAGED_SET[$name]:-}" ]; then
+        return 0
+    fi
+    cp -a "$src" "$COPY_DEST/$name"
+    chmod 644 "$COPY_DEST/$name"
+    STAGED_SET["$name"]=1
+    ALL_STAGED_KOS+=("$name")
+}
 
 for mod in "${MODULES[@]}"; do
-    found=$(find "$DIST" -maxdepth 2 -name "$mod" 2>/dev/null | head -1)
+    found=$(find_fresh_ko "$mod" || true)
     if [ -n "$found" ]; then
         echo "  + $(basename "$found")"
-        cp -a "$found" "$COPY_DEST/"
-        chmod 644 "$COPY_DEST/$(basename "$found")"
+        stage_ko "$found"
         LOADED_LIST+=("${mod%.ko}")
         STAGED_LOAD_KOS+=("$mod")
-        ALL_STAGED_KOS+=("$mod")
     else
-        echo "  ! Missing required module: $mod" >&2
+        echo "  ! Missing required module (or vermagic != $KREL): $mod" >&2
         MISSING_REQUIRED=$((MISSING_REQUIRED + 1))
     fi
 done
 
 for mod in "${OPTIONAL_MODULES[@]}"; do
-    found=$(find "$DIST" -maxdepth 2 -name "$mod" 2>/dev/null | head -1)
+    found=$(find_fresh_ko "$mod" || true)
     if [ -n "$found" ]; then
         echo "  + $(basename "$found") (optional)"
-        cp -a "$found" "$COPY_DEST/"
-        chmod 644 "$COPY_DEST/$(basename "$found")"
+        stage_ko "$found"
         LOADED_LIST+=("${mod%.ko}")
         STAGED_LOAD_KOS+=("$mod")
-        ALL_STAGED_KOS+=("$mod")
     fi
 done
 
 if [ -n "$AK3_DIR" ]; then
     for mod in "${GPU_THERMAL_MODULES[@]}"; do
-        found=$(find "$DIST" -maxdepth 2 -name "$mod" 2>/dev/null | head -1)
+        found=$(find_fresh_ko "$mod" || true)
         if [ -n "$found" ]; then
             echo "  + $(basename "$found") (gpu/thermal)"
-            cp -a "$found" "$COPY_DEST/"
-            chmod 644 "$COPY_DEST/$(basename "$found")"
+            stage_ko "$found"
             STAGED_LOAD_KOS+=("$mod")
-            ALL_STAGED_KOS+=("$mod")
         else
-            echo "  ! Missing GPU/thermal module: $mod" >&2
+            echo "  ! Missing GPU/thermal module (or vermagic != $KREL): $mod" >&2
             MISSING_REQUIRED=$((MISSING_REQUIRED + 1))
         fi
     done
 
-    for mod in "${VENDOR_BOOT_REPLACE_MODULES[@]}"; do
-        found=$(find "$DIST" -maxdepth 2 -name "$mod" 2>/dev/null | head -1)
-        if [ -n "$found" ]; then
-            cp -a "$found" "$COPY_DEST/"
-            chmod 644 "$COPY_DEST/$(basename "$found")"
-            ALL_STAGED_KOS+=("$mod")
+    STALE_SKIPPED=0
+    while IFS= read -r ko_path; do
+        [ -f "$ko_path" ] || continue
+        ko_name="$(basename "$ko_path")"
+        [ -n "${STAGED_SET[$ko_name]:-}" ] && continue
+        vm=$(get_mod_vermagic "$ko_path")
+        if vermagic_matches_krel "$vm" || { [ -z "$vm" ] && [ -z "$MODINFO_BIN" ] && ! command -v strings >/dev/null 2>&1; }; then
+            stage_ko "$ko_path"
+        else
+            echo "  ! Skipping stale module ($ko_name: vermagic='$vm', expected '$KREL ...')" >&2
+            STALE_SKIPPED=$((STALE_SKIPPED + 1))
         fi
-    done
+    done < <(
+        find "$DIST" -maxdepth 2 -type f -name '*.ko' 2>/dev/null | sort
+        find "$META_DIR" -type f -name '*.ko' 2>/dev/null | sort
+    )
+
+    if [ "$STALE_SKIPPED" -gt 0 ]; then
+        echo "  ! Skipped $STALE_SKIPPED stale module(s) not matching $KREL" >&2
+    fi
+
+    # Strip debug symbols from unsigned modules (preserves .modinfo, __versions, symtab, and signed .ko trailers)
+    if ! grep -q '^CONFIG_MODULE_SIG_ALL=y$' "$OUT_BASE"/*/.config "$OUT_BASE"/.config 2>/dev/null; then
+        STRIP_BIN="${STRIP:-}"
+        if [ -z "$STRIP_BIN" ] || [ ! -x "$STRIP_BIN" ]; then
+            for cand in \
+                "$ROOT_DIR/tc/zyc_clang/bin/llvm-strip" \
+                "$(command -v llvm-strip 2>/dev/null || true)" \
+                "$(command -v aarch64-linux-gnu-strip 2>/dev/null || true)"
+            do
+                if [ -n "$cand" ] && [ -x "$cand" ]; then
+                    STRIP_BIN="$cand"
+                    break
+                fi
+            done
+        fi
+        if [ -n "$STRIP_BIN" ] && [ -x "$STRIP_BIN" ] && [ "${#ALL_STAGED_KOS[@]}" -gt 0 ]; then
+            STRIP_LIST=()
+            for ko in "$AK3_KO_DIR"/*.ko; do
+                [ -f "$ko" ] || continue
+                if tail -c 40 "$ko" 2>/dev/null | grep -aq '~Module signature appended~'; then
+                    continue
+                fi
+                STRIP_LIST+=("$ko")
+            done
+            if [ "${#STRIP_LIST[@]}" -gt 0 ]; then
+                echo "[*] Stripping debug info from ${#STRIP_LIST[@]} unsigned module(s) with $STRIP_BIN..."
+                "$STRIP_BIN" --strip-debug "${STRIP_LIST[@]}"
+            fi
+        fi
+    fi
+
     echo "  + Staged ${#ALL_STAGED_KOS[@]} total built modules for AnyKernel3"
 fi
 
@@ -497,8 +449,9 @@ fi
 if [ -n "$AK3_DIR" ]; then
     echo "[*] Generating AnyKernel3 module metadata..."
     printf '%s\n' "${STAGED_LOAD_KOS[@]}" > "$AK3_NH_DIR/modules.load"
-    printf '%s\n' "${ALL_STAGED_KOS[@]}" > "$AK3_NH_DIR/modules.all"
+    printf '%s\n' "${ALL_STAGED_KOS[@]}" | LC_ALL=C sort -u > "$AK3_NH_DIR/modules.all"
     printf '%s\n' "${XIAOMI_ABI_HOLD_MODULES[@]}" > "$AK3_NH_DIR/xiaomi_hold.list"
+    printf '%s\n' "$KREL" > "$AK3_NH_DIR/krel"
 
     DEPMOD_BIN=$(command -v depmod 2>/dev/null || true)
     if [ -z "$DEPMOD_BIN" ]; then
@@ -519,7 +472,26 @@ if [ -n "$AK3_DIR" ]; then
         done
         : > "$TMP_MOD_DIR/modules.order"
         : > "$TMP_MOD_DIR/modules.builtin"
-        "$DEPMOD_BIN" -b "$TMP_DEP" "$KREL"
+        SYS_MAP=""
+        for sm_cand in "$OUT_BASE"/kernel-*/System.map "$OUT_BASE"/System.map; do
+            if [ -f "$sm_cand" ]; then
+                SYS_MAP="$sm_cand"
+                break
+            fi
+        done
+        if [ -n "$SYS_MAP" ]; then
+            DEP_OUT=$("$DEPMOD_BIN" -e -F "$SYS_MAP" -b "$TMP_DEP" "$KREL" 2>&1 || true)
+            if [ -n "$DEP_OUT" ]; then
+                printf '%s\n' "$DEP_OUT" >&2
+                if printf '%s\n' "$DEP_OUT" | grep -q 'needs unknown symbol'; then
+                    echo "ERROR: Unresolved kernel symbol(s) detected by depmod -e -F $SYS_MAP!" >&2
+                    rm -rf "$TMP_DEP"
+                    exit 1
+                fi
+            fi
+        else
+            "$DEPMOD_BIN" -b "$TMP_DEP" "$KREL"
+        fi
 
         sed -E 's/(^| )([A-Za-z0-9_.+-]+\.ko)/\1@PREFIX@\2/g' \
             "$TMP_MOD_DIR/modules.dep" > "$AK3_NH_DIR/modules.dep"
@@ -556,7 +528,7 @@ if [ -n "$AK3_DIR" ]; then
         ' "$AK3_NH_DIR/modules.all" "$META_DIR/modules.alias" > "$AK3_NH_DIR/modules.alias"
     fi
 
-    chmod 644 "$AK3_NH_DIR"/modules.* "$AK3_NH_DIR/xiaomi_hold.list"
+    chmod 644 "$AK3_NH_DIR"/modules.* "$AK3_NH_DIR/xiaomi_hold.list" "$AK3_NH_DIR/krel"
     echo "[✓] Staged ${#ALL_STAGED_KOS[@]} modules (${#STAGED_LOAD_KOS[@]} auto-load) into $AK3_NH_DIR"
     exit 0
 fi
@@ -564,7 +536,6 @@ fi
 echo "[*] Copying metadata..."
 for f in \
     modules.alias \
-    modules.dep \
     modules.softdep \
     modules.order \
     modules.load \
@@ -575,6 +546,25 @@ do
         cp -a "$META_DIR/$f" "$OUT/"
     fi
 done
+
+if [ -f "$META_DIR/modules.dep" ]; then
+    echo "  + modules.dep (flattened)"
+    printf '%s\n' "${ALL_STAGED_KOS[@]}" | awk '
+        NR==FNR { want[$1]=1; next }
+        {
+            t=$0; sub(/:.*/, "", t); sub(/.*\//, "", t);
+            if (t in want) {
+                n=split($0, a, " ");
+                out="";
+                for (i=1; i<=n; i++) {
+                    sub(/.*\//, "", a[i]);
+                    out = (i == 1) ? a[i] : (out " " a[i]);
+                }
+                print out;
+            }
+        }
+    ' - "$META_DIR/modules.dep" > "$OUT/modules.dep"
+fi
 
 if [ ! -f "$OUT/modules.load" ]; then
     printf '%s\n' "${LOADED_LIST[@]}" > "$OUT/modules.load"

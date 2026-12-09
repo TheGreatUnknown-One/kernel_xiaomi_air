@@ -40,7 +40,7 @@ else
         (
             cd "$ROOT_DIR"
             repo init -u https://github.com/mizdrake7/local_manifest -b kernel_airstorm </dev/null
-            repo sync --force-sync --current-branch --no-tags --no-clone-bundle --optimized-fetch --prune -j$(nproc --all) </dev/null
+            repo sync --force-sync --current-branch --no-tags --no-clone-bundle --optimized-fetch --prune -j"$(nproc --all)" </dev/null
         )
     fi
 fi
@@ -115,6 +115,10 @@ cd "$ROOT_DIR"
 
 BUILD_START=$(date +%s)
 
+echo "Cleaning stale staged modules before build..."
+[ -d "$DIST_DIR" ] && find "$DIST_DIR" -maxdepth 2 -type f -name '*.ko' -delete
+rm -rf "$ROOT_DIR/out/android13-5.15/staging/lib/modules"
+
 echo "Building Kernel ..."
 BUILD_CONFIG=kernel-5.15/build.config.mtk.aarch64.mgk \
 BUILD_CONFIG_FRAGMENTS=tc/zyc_clang/build.config.zyc \
@@ -127,13 +131,22 @@ BUILD_MIN=$((BUILD_TIME / 60))
 BUILD_SEC=$((BUILD_TIME % 60))
 
 echo "Preparing AnyKernel3 zip..."
-if [ ! -f "$AK3_DIR/anykernel.sh" ]; then
+if [ -d "$AK3_DIR/.git" ]; then
+    echo "Syncing existing AnyKernel3 checkout to origin/air..."
+    git -C "$AK3_DIR" fetch --depth=1 origin air
+    git -C "$AK3_DIR" checkout -B air FETCH_HEAD
+    git -C "$AK3_DIR" clean -fdx
+else
     rm -rf "$AK3_DIR"
     git clone \
         https://github.com/mizdrake7/AnyKernel3 \
         -b air \
         --depth=1 \
         "$AK3_DIR"
+fi
+if [ ! -f "$AK3_DIR/anykernel.sh" ]; then
+    echo "ERROR: $AK3_DIR/anykernel.sh not found!"
+    exit 1
 fi
 if [ ! -f "$DIST_DIR/Image.gz" ]; then
     echo "ERROR: Image.gz not found!"
@@ -144,9 +157,65 @@ if [ ! -x "$SCRIPT_DIR/pack-nh-modules_air.sh" ]; then
     exit 1
 fi
 
-echo "Staging latest compiled NetHunter modules into AnyKernel3..."
-ROOT_DIR="$ROOT_DIR" OUT_DIR="$ROOT_DIR/out/android13-5.15" \
+echo "Staging latest compiled kernel modules into AnyKernel3..."
+env ROOT_DIR="$ROOT_DIR" OUT_DIR="$ROOT_DIR/out/android13-5.15" STRIP="$STRIP" \
     "$SCRIPT_DIR/pack-nh-modules_air.sh" --ak3-dir "$AK3_DIR"
+
+EXPECTED_KREL="$(cat "$AK3_DIR/nh_modules/krel")"
+if [ -z "$EXPECTED_KREL" ]; then
+    echo "ERROR: Missing AnyKernel3 staged krel metadata!"
+    exit 1
+fi
+IMAGE_KREL="$(
+    set +o pipefail
+    gzip -dc "$DIST_DIR/Image.gz" 2>/dev/null \
+        | strings \
+        | sed -n 's/^Linux version \([^ ]*\).*/\1/p' \
+        | head -n1
+)"
+if [ -z "$IMAGE_KREL" ] || [ "$IMAGE_KREL" != "$EXPECTED_KREL" ]; then
+    echo "ERROR: Image.gz release ('$IMAGE_KREL') != staged modules krel ('$EXPECTED_KREL')"
+    exit 1
+fi
+MODINFO_BIN="$(command -v modinfo 2>/dev/null || true)"
+if [ -z "$MODINFO_BIN" ]; then
+    for cand in /usr/sbin/modinfo /sbin/modinfo; do
+        if [ -x "$cand" ]; then
+            MODINFO_BIN="$cand"
+            break
+        fi
+    done
+fi
+if [ -n "$MODINFO_BIN" ] || command -v strings >/dev/null 2>&1; then
+    REF_VM=""
+    for ko in "$AK3_DIR/nh_modules/ko/"*.ko; do
+        [ -f "$ko" ] || continue
+        ko_vm=""
+        if [ -n "$MODINFO_BIN" ]; then
+            ko_vm="$("$MODINFO_BIN" -F vermagic "$ko" 2>/dev/null || true)"
+        fi
+        if [ -z "$ko_vm" ] && command -v strings >/dev/null 2>&1; then
+            ko_vm="$(
+                set +o pipefail
+                strings "$ko" 2>/dev/null | sed -n 's/^vermagic=//p' | head -n1
+            )"
+        fi
+        case "$ko_vm" in
+            "$IMAGE_KREL "*) ;;
+            *)
+                echo "ERROR: Vermagic mismatch on $ko: '$ko_vm' (expected '$IMAGE_KREL ...')"
+                exit 1
+                ;;
+        esac
+        if [ -z "$REF_VM" ]; then
+            REF_VM="$ko_vm"
+        elif [ "$ko_vm" != "$REF_VM" ]; then
+            echo "ERROR: Vermagic flags mismatch on $ko: '$ko_vm' (expected '$REF_VM')"
+            exit 1
+        fi
+    done
+    echo "Verified Image.gz and all staged .ko vermagic: $REF_VM"
+fi
 
 rm -rf "$AK3_DIR/modules" "$AK3_DIR/patch" "$AK3_DIR/ramdisk"
 rm -f "$AK3_DIR/Image.gz"
@@ -170,7 +239,7 @@ if [ ! -x "$SCRIPT_DIR/pack-nh-modules_air.sh" ]; then
     echo "ERROR: $SCRIPT_DIR/pack-nh-modules_air.sh not found or not executable!"
     exit 1
 fi
-ROOT_DIR="$ROOT_DIR" OUT_DIR="$ROOT_DIR/out/android13-5.15" \
+env ROOT_DIR="$ROOT_DIR" OUT_DIR="$ROOT_DIR/out/android13-5.15" STRIP="$STRIP" \
     "$SCRIPT_DIR/pack-nh-modules_air.sh" --no-upload --zip "$NH_ZIP"
 
 echo "Uploading nethunter_modules.zip to sendit.sh..."
