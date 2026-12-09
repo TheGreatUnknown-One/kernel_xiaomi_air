@@ -170,7 +170,7 @@ IMAGE_KREL="$(
     set +o pipefail
     gzip -dc "$DIST_DIR/Image.gz" 2>/dev/null \
         | strings \
-        | sed -n 's/^Linux version \([^ ]*\).*/\1/p' \
+        | sed -n 's/^Linux version \([0-9][0-9]*\.[0-9][0-9]*[^ ]*\).*/\1/p' \
         | head -n1
 )"
 if [ -z "$IMAGE_KREL" ] || [ "$IMAGE_KREL" != "$EXPECTED_KREL" ]; then
